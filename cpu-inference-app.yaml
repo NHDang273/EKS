@@ -1,0 +1,113 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: ml-demo
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: cpu-inference
+  namespace: ml-demo
+  labels:
+    app: cpu-inference
+    version: v1
+
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: cpu-inference
+
+  template:
+    metadata:
+      labels:
+        app: cpu-inference
+        version: v1
+
+    spec:
+      containers:
+      - name: app
+        image: python:3.9-slim
+        command: ["/bin/bash"]
+        args:
+          - "-c"
+          - |
+            pip install flask numpy -q
+            python3 << 'PYTHON_EOF'
+            from flask import Flask, request, jsonify
+            import numpy as np
+            import time
+
+            app = Flask(__name__)
+
+            @app.route('/health')
+            def health():
+                return jsonify({'status': 'healthy', 'device': 'cpu'})
+
+            @app.route('/predict', methods=['POST'])
+            def predict():
+                start = time.time()
+                for _ in range(50):
+                    data = np.random.rand(1000, 1000)
+                    result = np.dot(data, data.T)
+                elapsed = time.time() - start
+                return jsonify({
+                    'status': 'success',
+                    'device': 'cpu',
+                    'time_seconds': elapsed
+                })
+
+            if __name__ == '__main__':
+                app.run(host='0.0.0.0', port=8080)
+            PYTHON_EOF
+
+        ports:
+        - containerPort: 8080
+          protocol: TCP
+
+        resources:
+          limits:
+            memory: "512Mi"
+            cpu: "500m"
+          requests:
+            memory: "256Mi"
+            cpu: "100m"
+
+        livenessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 30
+          periodSeconds: 10
+          timeoutSeconds: 5
+          failureThreshold: 3
+
+        readinessProbe:
+          httpGet:
+            path: /health
+            port: 8080
+          initialDelaySeconds: 5
+          periodSeconds: 5
+          timeoutSeconds: 3
+          failureThreshold: 3
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: cpu-inference
+  namespace: ml-demo
+  labels:
+    app: cpu-inference
+
+spec:
+  type: LoadBalancer
+  selector:
+    app: cpu-inference
+  ports:
+  - port: 80
+    targetPort: 8080
+    protocol: TCP
+    name: http
+  sessionAffinity: None
